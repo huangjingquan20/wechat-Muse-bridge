@@ -1,0 +1,11 @@
+data/
+__pycache__/
+.git/
+tests/
+examples/*
+!examples/muse-hook/
+examples/muse-hook/*
+!examples/muse-hook/assets/
+examples/muse-hook/assets/*
+!examples/muse-hook/assets/muse-avatar-1600.jpg
+*.md
