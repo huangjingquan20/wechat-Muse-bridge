@@ -21,7 +21,8 @@ class WindowTests(unittest.TestCase):
             state="unknown", age_hours=None, last_inbound=0, recovered_at=0))
         self.assertTrue(inbound(self.root, "a", 11, str(self.t * 1000)))
         for hours, state in ((0, "normal"), (17.999, "normal"), (18, "engage"),
-                             (21.999, "engage"), (22, "warn"), (23.999, "warn"),
+                             (21.999, "engage"), (22, "warn"), (22.999, "warn"),
+                             (23, "closing"), (23.999, "closing"),
                              (24, "risk"), (38.3, "risk")):
             with self.subTest(hours=hours):
                 snap = status(self.root, "a", self.t + hours * 3600)

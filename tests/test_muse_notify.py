@@ -61,6 +61,36 @@ class Notifications(unittest.TestCase):
         self.assertTrue(notify.ack(self.root, self.owner, key))
         self.assertEqual(self.due(morning + 2*notify.LEASE), [])
 
+    def test_closing_nudge_at_23_hours_even_in_quiet_hours(self):
+        late = datetime(2025, 3, 20, 23, 30, tzinfo=notify.BEIJING).timestamp()
+        window.inbound(self.root, self.owner, 1, late - 23*HOUR)
+        closing, = self.due(late)
+        self.assertEqual((closing["action"], closing["channel"]), ("closing", "wechat"))
+        self.assertEqual(self.due(late + 120), [])
+        self.assertTrue(notify.ack(self.root, self.owner, closing["id"]))
+        self.assertEqual(self.due(late + notify.LEASE), [])
+
+    def test_closing_goes_stale_when_owner_replies(self):
+        window.inbound(self.root, self.owner, 1, NOON - 23*HOUR)
+        closing, = self.due(NOON)
+        self.assertEqual((closing["action"], closing["channel"]), ("closing", "wechat"))
+        window.inbound(self.root, self.owner, 2, NOON + 60)
+        self.assertIsNone(notify.check(self.root, self.owner, closing["id"], NOON + 61))
+        self.assertEqual(self.due(NOON + 61), [])
+
+    def test_closing_follows_warn_in_the_same_window(self):
+        window.inbound(self.root, self.owner, 1, NOON - 18*HOUR)
+        engage, = self.due(NOON)
+        self.assertTrue(notify.ack(self.root, self.owner, engage["id"]))
+        warning, = self.due(NOON + 4*HOUR)
+        self.assertEqual((warning["action"], warning["channel"]), ("warn", "main"))
+        self.assertTrue(notify.ack(self.root, self.owner, warning["id"]))
+        closing, = self.due(NOON + 5*HOUR)
+        self.assertEqual((closing["action"], closing["channel"]), ("closing", "wechat"))
+        self.assertTrue(notify.ack(self.root, self.owner, closing["id"]))
+        risk, = self.due(NOON + 6*HOUR)
+        self.assertEqual((risk["action"], risk["channel"]), ("risk", "main"))
+
     def test_fallback_at_night_and_failed_confirmed_resend(self):
         night = NOON + 11*HOUR
         window.inbound(self.root, self.owner, 1, night - 25*HOUR)

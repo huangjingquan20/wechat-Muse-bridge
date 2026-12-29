@@ -92,6 +92,9 @@ def status(root, owner, now=None):
         state = "unknown"
     elif age >= 24:
         state = "risk"
+    elif age >= 23:
+        # Final hour: the last chance to ask the owner to reopen the window.
+        state = "closing"
     elif age >= 22:
         state = "warn"
     elif age >= 18:

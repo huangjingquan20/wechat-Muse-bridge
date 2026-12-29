@@ -68,14 +68,18 @@ def _events(db, root, owner, now, checking=""):
                            channel="wechat", count=len(ready),
                            uncertain_count=sum(r["status"] == "uncertain" for r in ready)), through
         return
-    if stage not in ("engage", "warn", "risk"):
+    if stage not in ("engage", "warn", "closing", "risk"):
         return
-    if not 8 <= datetime.fromtimestamp(now, BEIJING).hour < 22:
+    # Only the closing call ignores quiet hours: it names a deadline about an
+    # hour away, and after it passes the window is gone for good.
+    if stage != "closing" and not 8 <= datetime.fromtimestamp(now, BEIJING).hour < 22:
         return
     # A leased engagement could already have reached WeChat even without
     # an acknowledgement. Never schedule another WeChat nudge for this turn.
     prompted = db.execute("SELECT 1 FROM notices WHERE id=?",
                           (_id(owner, "engage", last),)).fetchone()
+    # closing always goes to WeChat: it is the one message that asks the
+    # owner to write back before the push window shuts.
     main = stage == "risk" or (stage == "warn" and prompted)
     yield dict(id=_id(owner, stage, last), action=stage,
                channel="main" if main else "wechat"), 0

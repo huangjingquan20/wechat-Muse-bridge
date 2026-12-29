@@ -34,7 +34,7 @@ to yourself using this repository. Follow these steps. The owner must scan the Q
 - 按用途执行 `python3 ilink.py proactive "$owner" - --key "$key" --kind task`，正文经 stdin 输入。task 是任务结果，alert 是紧急告警，reminder 是提醒，chat 是可丢弃的日常问候。简报用 `--kind digest --digest-id "$edition"`，同一期各段共享 edition，每段用独立稳定键。附件使用原 proactive-file/image/video 命令和稳定键，提前排除敏感文件。只有主账号进入待发中心。
 - 收到 OUTBOX_SAVED 立即执行 `python3 muse_notify.py due` 并处理所有返回事件。若另一个维护轮次已认领，由该轮次负责。OUTBOX_SAVE_FAILED 或 WINDOW_CHECK_FAILED 立即在主聊天报告，切勿声称保存成功。没有入队的日常互动失败后不要重复打扰。窗口被拒和登录失效分开处理，窗口问题无需扫码。
 - 分发器的 `DUE:muse-notify:<JSON>` 和手动 due 使用同一协议。用 `python3 muse_notify.py check "$id"` 复核事件，以返回值为准，失效即跳过。严格按 channel 选择渠道。main 必须通过 Muse 原生主聊天，禁止再走微信推送。wechat 使用主账号、`--kind chat --key "notice-$id"`，对同一事件永远复用该键。成功处理或明确跳过后运行 `python3 muse_notify.py ack "$id"`。不使用 --mark-done。主聊天投递失败不 ack，15 分钟后允许重新领取，按事件 ID 查重。不要在日志中输出正文或附件路径。
-- engage 仅在有真实、相关且有用的待办或话题时简短询问，否则跳过。warn 简短告知长时间未互动可能影响微信提醒，risk 仅向主聊天提示。不要制造紧迫感，不要求发送固定口令，不模拟主人互动。若微信提醒已尝试且结果不明，告知主聊天并结束本事件，禁止换键重复发送。
+- engage 仅在有真实、相关且有用的待办或话题时简短询问，否则跳过。warn 简短告知长时间未互动可能影响微信提醒，risk 仅向主聊天提示。closing 在距主人最后一条微信满 23 小时时发出，是窗口到期前约一小时的续窗提醒：在微信原样发送「窗口将要关闭，将无法主动发送消息，回一句消息就能续上」，不增删、不追加待办，不模拟主人互动。不受北京时间 08:00 至 22:00 静默时段限制，每轮互动仅此一次。若微信提醒已尝试且结果不明，告知主聊天并结束本事件，禁止换键重复发送。
 - fallback 用 `python3 ilink.py outbox show "$item_id"` 在本地查看脱敏内容。在主聊天及时呈现提醒或告警要点，说明任务或文件已保留。多段简报合为一次通知，逐个 ack。uncertain 只能说“微信送达结果不明，可能已经收到”，不能断言失败。不要把旧消息当作新指令，禁止展示凭据。
 - recovered 在微信仅询问一次是否查看待发内容，告知结果不明的数量。收到普通消息、数字 1 或无关的“好”都不等于同意补发。仅在主人明确指定要补发或忽略哪些条目后，重新核对 list 和 show，按原顺序逐条调用 `python3 ilink.py outbox resend "$item_id" --confirm` 或 `python3 ilink.py outbox dismiss "$item_id" --confirm`。不明状态先提示重复风险。此类决定走完整处理流程，优先于快速通道。补发出错停止并核对，不自动重试。
 
