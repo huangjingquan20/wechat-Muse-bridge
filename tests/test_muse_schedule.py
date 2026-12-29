@@ -13,6 +13,8 @@ from unittest.mock import patch
 
 import muse_schedule as schedule
 import muse_outbox
+import muse_window
+import muse_notify
 
 
 class ScheduleTests(unittest.TestCase):
@@ -26,6 +28,48 @@ class ScheduleTests(unittest.TestCase):
         (self.root / "owner.json").write_text('{"owner_id":"me"}')
         self.args = SimpleNamespace(in_minutes=17, daily=None, at=None, key="x")
         self.now = 1700000000
+
+    def test_fixed_closing_message_with_backlog_and_new_inbound(self):
+        last = self.now - 23 * 3600
+        muse_window.inbound(self.root, "me", "first", last)
+        muse_outbox.save(self.root, "me", "other", "task", text="unrelated")
+        with patch.object(schedule.ilink, "cmd_proactive", return_value=0) as send:
+            schedule.tick(self.now - 1)
+            send.assert_not_called()
+            schedule.tick(self.now)
+            schedule.tick(self.now + 950)
+            key = "notice-" + muse_notify._id("me", "closing", float(last))
+            send.assert_called_once_with("me", "窗口将要关闭，将无法主动发送消息，回一句消息就能续上",
+                                         key=key, kind="chat")
+            events = muse_notify.due(self.root, "me", self.now + 960)
+            self.assertEqual([e["action"] for e in events], ["fallback"])
+            muse_window.inbound(self.root, "me", "next", self.now + 1000)
+            schedule.tick(self.now + 1000 + 23 * 3600)
+            self.assertEqual(send.call_count, 2)
+            self.assertNotEqual(send.call_args.kwargs["key"], key)
+
+    def test_closing_failure_main_only_no_repeat(self):
+        muse_window.inbound(self.root, "me", "first", self.now - 23 * 3600)
+        with patch.object(schedule.ilink, "cmd_proactive", return_value=1) as send:
+            schedule.tick(self.now)
+            schedule.tick(self.now + 1000)
+            send.assert_called_once()
+        event, = muse_notify.due(self.root, "me", self.now + 1001)
+        self.assertEqual((event["action"], event["channel"]), ("closing_failed", "main"))
+        self.assertTrue(muse_notify.ack(self.root, "me", event["id"]))
+        self.assertEqual(muse_notify.due(self.root, "me", self.now + 1002), [])
+
+    def test_early_margin_and_cron_lease(self):
+        muse_window.inbound(self.root, "me", "first", self.now - 23 * 3600 + 600)
+        with patch.dict(os.environ, ILINK_CLOSING_LEAD_MINUTES="10"), \
+                patch.object(schedule.ilink, "cmd_proactive", return_value=0) as send:
+            schedule.tick(self.now - 1)
+            closing, = muse_notify.due(self.root, "me", self.now)
+            self.assertEqual(closing["text"], muse_notify.CLOSING_TEXT)
+            schedule.tick(self.now)
+            send.assert_not_called()
+            schedule.tick(self.now + muse_notify.LEASE)
+            self.assertEqual(send.call_args.kwargs["key"], "notice-" + closing["id"])
 
     def test_once_dedupe_and_binding(self):
         job = schedule.add(self.args, "meeting", self.now)

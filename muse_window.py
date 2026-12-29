@@ -80,6 +80,15 @@ def rejected(root, owner, since):
         return bool(changed.rowcount)
 
 
+def closing_seconds():
+    """Default to 23 hours. Optional margin for accounts with earlier cutoffs."""
+    try:
+        lead = int(os.environ.get("ILINK_CLOSING_LEAD_MINUTES", "0"))
+    except ValueError:
+        lead = 0
+    return 23 * 3600 - (lead if 0 <= lead <= 30 else 0) * 60
+
+
 def status(root, owner, now=None):
     """Return advisory state and the latest recovery event, without sending."""
     with _db(root) as db:
@@ -92,8 +101,7 @@ def status(root, owner, now=None):
         state = "unknown"
     elif age >= 24:
         state = "risk"
-    elif age >= 23:
-        # Final hour: the last chance to ask the owner to reopen the window.
+    elif now - last >= closing_seconds():
         state = "closing"
     elif age >= 22:
         state = "warn"

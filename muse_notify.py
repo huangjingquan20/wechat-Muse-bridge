@@ -1,4 +1,4 @@
-"""Lease notifications to the Muse cron agent. This module never sends messages."""
+"""Shared notification leases for the Muse agent and local reminder worker."""
 import argparse
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -15,6 +15,7 @@ import muse_window
 
 BEIJING = timezone(timedelta(hours=8))
 LEASE = 15 * 60
+CLOSING_TEXT = "窗口将要关闭，将无法主动发送消息，回一句消息就能续上"
 
 
 def _db(root):
@@ -25,12 +26,52 @@ def _db(root):
     db.execute("""CREATE TABLE IF NOT EXISTS notices (
         id TEXT PRIMARY KEY, owner TEXT, lease_until REAL, done INTEGER DEFAULT 0,
         recovered_through REAL DEFAULT 0)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS closing_failures (
+        owner TEXT PRIMARY KEY, event_id TEXT NOT NULL)""")
     return db
 
 
 def _id(owner, action, *identity):
     raw = json.dumps([owner, action, *identity]).encode()
     return hashlib.sha256(raw).hexdigest()[:32]
+
+
+def _closing(owner, last):
+    return dict(id=_id(owner, "closing", last), action="closing",
+                channel="wechat", text=CLOSING_TEXT)
+
+
+def send_closing(root, owner, send, now=None):
+    """Lease only this window, never consume an unrelated main-chat notice."""
+    stamp = time.time() if now is None else now
+    state = muse_window.status(root, owner, now=stamp)
+    if state["state"] != "closing":
+        return
+    last = state["last_inbound"]
+    ident = _closing(owner, last)["id"]
+    with closing(_db(root)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        if not _lease(db, owner, ident, stamp, 0):
+            return
+    # No DB transaction across network I/O. The normal proactive ledger
+    # also reserves this exact key across crashes and cron handoffs.
+    current = muse_window.status(root, owner, now=now)
+    if current["state"] != "closing" or current["last_inbound"] != last:
+        return
+    ok = False
+    try:
+        ok = send(owner, CLOSING_TEXT, key="notice-" + ident, kind="chat") == 0
+    finally:
+        with closing(_db(root)) as db, db:
+            db.execute("UPDATE notices SET done=1 WHERE id=? AND owner=?", (ident, owner))
+            if not ok:
+                db.execute("INSERT OR REPLACE INTO closing_failures VALUES(?,?)", (owner, ident))
+
+
+def _lease(db, owner, ident, now, through):
+    return db.execute("""INSERT INTO notices (id,owner,lease_until,recovered_through)
+        VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET lease_until=excluded.lease_until
+        WHERE done=0 AND lease_until<=?""", (ident, owner, now + LEASE, through, now)).rowcount
 
 
 def _events(db, root, owner, now, checking=""):
@@ -45,6 +86,11 @@ def _events(db, root, owner, now, checking=""):
             raise
         window = {"state": "unknown", "last_inbound": 0}
     last, stage = window["last_inbound"], window["state"]
+    if last and db.execute("SELECT 1 FROM closing_failures WHERE owner=? AND event_id=?",
+                           (owner, _id(owner, "closing", last))).fetchone():
+        yield dict(id=_id(owner, "closing_failed", last), action="closing_failed", channel="main"), 0
+    if stage == "closing":
+        yield _closing(owner, last), 0
     if items:
         ready = []
         for row in items:
@@ -68,18 +114,12 @@ def _events(db, root, owner, now, checking=""):
                            channel="wechat", count=len(ready),
                            uncertain_count=sum(r["status"] == "uncertain" for r in ready)), through
         return
-    if stage not in ("engage", "warn", "closing", "risk"):
+    if stage not in ("engage", "warn", "risk"):
         return
-    # Only the closing call ignores quiet hours: it names a deadline about an
-    # hour away, and after it passes the window is gone for good.
-    if stage != "closing" and not 8 <= datetime.fromtimestamp(now, BEIJING).hour < 22:
+    if not 8 <= datetime.fromtimestamp(now, BEIJING).hour < 22:
         return
-    # A leased engagement could already have reached WeChat even without
-    # an acknowledgement. Never schedule another WeChat nudge for this turn.
     prompted = db.execute("SELECT 1 FROM notices WHERE id=?",
                           (_id(owner, "engage", last),)).fetchone()
-    # closing always goes to WeChat: it is the one message that asks the
-    # owner to write back before the push window shuts.
     main = stage == "risk" or (stage == "warn" and prompted)
     yield dict(id=_id(owner, stage, last), action=stage,
                channel="main" if main else "wechat"), 0
@@ -92,11 +132,7 @@ def due(root, owner, now=None):
     with closing(_db(root)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         for event, through in _events(db, root, owner, now):
-            change = db.execute("""INSERT INTO notices (id,owner,lease_until,recovered_through)
-                VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET lease_until=excluded.lease_until
-                WHERE done=0 AND lease_until<=?""",
-                                (event["id"], owner, now + LEASE, through, now))
-            if change.rowcount:
+            if _lease(db, owner, event["id"], now, through):
                 result.append(event)
     return result
 

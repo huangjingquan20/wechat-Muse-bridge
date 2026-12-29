@@ -15,6 +15,7 @@ import uuid
 
 import ilink
 import muse_outbox
+import muse_notify
 
 TZ = timezone(timedelta(hours=8))
 POLL = 5
@@ -128,6 +129,12 @@ def tick(now=None):
         if not guard:
             return
         who = owner()
+        if (root() / "stop").exists():
+            return
+        try:
+            muse_notify.send_closing(ilink.BRIDGE, who, ilink.cmd_proactive, now)
+        except Exception as exc:
+            print("CLOSING_ERROR", type(exc).__name__, file=sys.stderr)
         with closing(connect()) as db:
             rows = db.execute("""SELECT * FROM jobs WHERE owner=? AND state IN ('waiting','sending')
                                AND due<=? ORDER BY due LIMIT 50""", (who, now)).fetchall()
